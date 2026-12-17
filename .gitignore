@@ -1,0 +1,37 @@
+# Local configs & API keys (never commit)
+*.local.json
+*密钥*
+个人API密钥.json
+豆包API无生成诊断.json
+费用设置.local.json
+
+# Runtime & generated data
+__pycache__/
+*.pyc
+.DS_Store
+费用归档/
+创作版本/
+自动投放/
+修复备份/
+启动日志.txt
+安装启动日志.txt
+
+*.log
+*日志*
+*.sqlite3
+.dino*
+dino.onnx
+dino.????????
+.codex/
+.cache/
+.venv/
+Desktop/
+Documents/
+Library/
+Movies/
+Pictures/
+批次/
+产品方案/
+产品档案/
+recover_prompt.py
+0小顽意启动.command
