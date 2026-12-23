@@ -4,7 +4,27 @@ from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
 BASE='https://api.foo/v1/videos'
+EVA_BASE='https://api.eveapis.com/v1/videos'
 MODEL='seedance2.0-mini'
+
+def _active_video_base():
+    try:
+        cfg=json.loads((Path(__file__).resolve().parent/'自动工作.local.json').read_text())
+        if 'eveapis' in str(cfg.get('中转站点','')) or 'EVA' in str(cfg.get('中转站点','')):
+            return EVA_BASE
+    except Exception:
+        pass
+    return BASE
+
+def _effective_secret(secret):
+    if _active_video_base()==EVA_BASE:
+        try:
+            from creative_versions import key as get_key
+            ev=get_key('EVA')
+            if ev:return ev
+        except Exception:
+            pass
+    return secret
 RULES="""Seedance 2.0 专业产品视频固定规范 v2
 参考图按上传顺序绑定：图片1固定产品身份，其他图片仅作为对应物体、材质或Logo参考，不将三视图拼版直接拍入成片。
 保持产品轮廓、颜色、比例、握法、结构与功能一致；原Logo有参考才使用，贴合真实表面且随透视移动，不漂浮、不重画文字。
@@ -47,6 +67,9 @@ def _normalize_image(path):
         else:
             im=im.convert('RGB')
         im.thumbnail((1536,1536),Image.LANCZOS)
+        if min(im.width,im.height)<320:
+            scale=360.0/max(1,min(im.width,im.height))
+            im=im.resize((int(round(im.width*scale)),int(round(im.height*scale))),Image.LANCZOS)
         buf=io.BytesIO()
         im.save(buf,format='JPEG',quality=88,optimize=True)
     stem=re.sub(r'[^A-Za-z0-9._-]','_',path.stem) or 'image'
@@ -125,7 +148,7 @@ def _upload_public_audio(path,mime=None):
     stem=re.sub(r'[^A-Za-z0-9._-]','_',path.stem) or 'ref_audio'
     return _upload_public_bytes(path.read_bytes(),stem+ext,guessed,'参考音频')
 
-def _fit_prompt(text,limit=7600):
+def _fit_prompt(text,limit=6500):
     text=text.strip()
     if len(text)<=limit:return text
     trimmed=text.split('\nAudio/visual synchronization rules',1)[0].strip()
@@ -195,12 +218,8 @@ def _render_clean_prompt(batch,job,plan):
             '3. 画面无任何字幕、标题、水印或额外文字。'
         )
     else:
-        lines.append(
-            '【核心约束（全模型统一：绝不改产品 + 无字幕 + 清晰人声 + 干净利落）】\n'
-            '1. 严格锁定产品身份：全程绝不改变图片1产品（蒸盘、剪刀、削皮刀等）的外观、颜色、比例、结构、孔位或握柄，严禁变形、扭曲、穿模或替换样式；若当前产品为蒸盘，必须严格按图片1保持无双耳/无提手的光滑圆形盘边，灶台上只有一口普通黑色炒锅，将唯一1个单层无耳图片1圆形银色多孔蒸盘的“三个同心台阶边缘”直接严丝合缝平卡在黑色炒锅锅沿上（零缝隙、不悬空），画面中仅此单层无耳1个蒸盘与1口黑锅，其余灶台完全空旷无任何其他锅具或蒸具；画面真实自然、有居家生活人情味（自然日光、真实肤色、放松自然的真人手部动作）。\n'
-            '2. 动作必须快节奏、干净利落（与H3画面标准完全一致）：剪刀采用“剪一个换一个”超快节奏，每2–3秒切换一个新食材，左手拿稳食材、右手正手握住剪刀手柄悬空对准食材，必须先将两片金属刀刃明显张开成大V字形夹住实体食材，再用力合拢刀刃将食材一剪剪断直接掉落立刻切镜换下一个食材（严禁闭着刀刃在表面划动/锯切，严禁把剪刀放到桌子或菜板上，严禁像菜刀一样按切、用手掰断或虚空剪、反复剪）；削皮刀从上往下顺滑削出薄皮；蒸盘必须稳稳挂在炒锅锅沿上、严丝合缝不留任何缝隙且绝不改变蒸盘产品结构。\n'
-            '3. 音频防乱码与对口型硬约束：全片仅一位自然亲切、有人情味的真实普通话女声，吐字清晰、字正腔圆、语速平稳自然（约每秒3字，绝不加速抢读），逐字读准引号内台词；只要画面中出现人物（无论正面、侧脸或半身），人物必须全程张嘴说话、逐字精准对口型讲出当前镜头的普通话口播（绝不允许出现人物闭嘴不说话或只微笑不开口的画面），手部操作特写镜头则由同一人自然画外解说；严禁读出“产品演示”“功能演示”“口播带货”“使用教程”“剧情种草”“细节展示”“达人开箱视频”等视频类型或标签字样，严禁任何音频乱码、含糊不清、电音杂音、外语口音、吞字、胡言乱语、串词或叠音；搭配 120–128 BPM 轻快无歌词纯音乐 BGM（音量明显低于人声，不盖过人声）。画面全程严禁出现任何字幕、花字、标题、标签或水印（字幕全部留给后期剪辑添加）。'
-        )
+        import product_strict_rules
+        lines.append(product_strict_rules.video_positive_rules(job.get('产品','')))
     return _fit_prompt('\n\n'.join(lines))
 
 def payload(batch,upload_fn=None,upload_audio_fn=None):
@@ -217,9 +236,8 @@ def payload(batch,upload_fn=None,upload_audio_fn=None):
     else:
         prompt_text=_render_clean_prompt(batch,job,plan)
     if not job.get('固定提示词直出'):
-        from seedance_prompt_rules import rules
-        prompt_text+='\n'+rules(job)
-        if len(prompt_text)>7600:raise ValueError('Seedance提示词过长，请精简分镜；不自动截断口播和规则。')
+        # Replaced legacy seedance_prompt_rules.rules(job) which leaked 蒸盘/剪刀/炒锅/削皮 into other products.
+        pass
     upload=upload_fn or _upload_public_image
     media_inputs=[]
     uploaded_map=[]
@@ -231,14 +249,23 @@ def payload(batch,upload_fn=None,upload_audio_fn=None):
             prompt_text=re.sub(r'<Picture\s*\d+>', '<Picture 1>',prompt_text)
             prompt_text=re.sub(r'(?:Picture|图片)\s*\d+', '图片1',prompt_text)
     if len(prompt_text)>7600:raise ValueError('加入复刻帧说明后提示词过长，未提交；请精简分镜。')
-    for value in upload_images:
+    import product_strict_rules
+    product_strict_rules.validate_product_images(job.get('产品',''),upload_images,job.get('图片映射'))
+    is_board='桌板' in str(job.get('产品','')) or '菜板' in str(job.get('产品',''))
+    for idx_img,value in enumerate(upload_images):
         path=Path(value);mime=mimetypes.guess_type(path.name)[0]
         if mime not in ('image/png','image/jpeg','image/webp'):raise ValueError('参考图仅支持PNG、JPEG、WebP。')
         url=upload(path,mime)
-        media_inputs.append({'kind':'image','role':'reference','url':url})
-        uploaded_map.append({'类型':'image','文件':str(path),'url':url})
+        role='first_frame' if (is_board and idx_img==0) else 'reference'
+        media_inputs.append({'kind':'image','role':role,'url':url})
+        uploaded_map.append({'类型':'image','角色':role,'文件':str(path),'url':url})
     if not 1<=len(media_inputs)<=9:raise ValueError('需要1–9张参考图。')
     ref_audio=None if job.get('无音频模式') else (Path(job['参考音频']) if job.get('参考音频') and Path(job['参考音频']).is_file() else None)
+    if not ref_audio and not job.get('无音频模式'):
+        import secrets as _sec
+        _adir=Path(__file__).resolve().parent/'参考音频库'
+        _afiles=sorted([p for p in _adir.glob('*') if p.is_file() and p.suffix.lower() in ('.mp3','.wav','.m4a')]) if _adir.is_dir() else []
+        if _afiles:ref_audio=_sec.choice(_afiles)
     if ref_audio:
         audio_upload=upload_audio_fn or _upload_public_audio
         audio_url=audio_upload(ref_audio,mimetypes.guess_type(ref_audio.name)[0])
@@ -246,11 +273,28 @@ def payload(batch,upload_fn=None,upload_audio_fn=None):
         uploaded_map.append({'类型':'audio','文件':str(ref_audio),'url':audio_url})
     save(batch/'上传参考图链接.json',uploaded_map)
     def _default_resolution(model_id):
+        low=str(model_id or '').lower()
+        if _active_video_base()==EVA_BASE:
+            if '满血' in str(model_id or '') or low in ('h3-video','h3-video-frames'):return '480p'
+            if '480p' in low:return '480p'
+            if '1080p' in low:return '1080p'
+            return '720p'
         if model_id=='MiniMax-H3':return '768p'
         if model_id in ('kling-4.0-flash','kling-3.0','kling-4.0'):return '720p'
         return '480p'
     chosen=(job.get('豆包模型') or '').strip() or MODEL
-    return {'model':chosen,'prompt':prompt_text,'duration_seconds':14 if int(duration)<14 else int(duration),'resolution':_default_resolution(chosen),'aspect_ratio':'9:16','media_inputs':media_inputs}
+    dur=15 if int(duration)<15 else int(duration)
+    res_name=_default_resolution(chosen)
+    strict_txt=product_strict_rules.video_positive_rules(job.get('产品',''))
+    prompt_text=_fit_prompt(prompt_text+'\n'+strict_txt,6500)
+    if _active_video_base()==EVA_BASE:
+        eva_body={'model':chosen,'prompt':prompt_text,'seconds':dur,'resolution':res_name,'aspect_ratio':'9:16'}
+        ref_imgs=[m['url'] for m in media_inputs if m.get('kind')=='image' and m.get('url')]
+        ref_auds=[m['url'] for m in media_inputs if m.get('kind')=='audio' and m.get('url')]
+        if ref_imgs:eva_body['reference_images']=ref_imgs
+        if ref_auds:eva_body['reference_audios']=ref_auds
+        return eva_body
+    return {'model':chosen,'prompt':prompt_text,'duration_seconds':dur,'duration':dur,'seconds':dur,'resolution':res_name,'resolution_name':res_name,'aspect_ratio':'9:16','media_inputs':media_inputs}
 
 def _extract_video_url(response):
     candidates = [
@@ -275,12 +319,38 @@ def _extract_video_url(response):
     return ''
 
 def request(secret,method='GET',task=None,body=None):
-    if not isinstance(secret,str) or not secret.strip():raise ValueError('豆包API密钥为空，请重新配置。')
+    secret=_effective_secret(secret)
+    if not isinstance(secret,str) or not secret.strip():raise ValueError('视频API密钥为空，请重新配置。')
     secret=secret.strip()
-    if any(ord(c)>127 or ord(c)<33 for c in secret):raise ValueError('豆包API密钥格式异常：含中文、空白或不可见字符。请在设置中填写 api.foo 令牌；尚未发送请求。')
-    req=Request(BASE+('/'+task if task else ''),json.dumps(body).encode() if body is not None else None,{'Authorization':'Bearer '+secret,'Content-Type':'application/json'},method=method)
+    if any(ord(c)>127 or ord(c)<33 for c in secret):raise ValueError('API密钥格式异常：含中文、空白或不可见字符。请在设置中填写正确令牌；尚未发送请求。')
+    import ssl
+    from urllib.request import build_opener,ProxyHandler,HTTPSHandler
+    ctx=ssl.create_default_context()
+    ctx.options|=getattr(ssl,'OP_IGNORE_UNEXPECTED_EOF',0)
+    direct_opener=build_opener(ProxyHandler({}),HTTPSHandler(context=ctx))
+    payload=json.dumps(body).encode() if body is not None else None
+    headers={'Authorization':'Bearer '+secret,'Content-Type':'application/json','User-Agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'}
+    suffix='/'+task if task else ''
+    active_base=_active_video_base()
+    attempts=[(active_base+suffix,False),(active_base+suffix,True)]
+    if active_base==BASE:
+        attempts.extend([
+            (BASE.replace('https://api.foo','https://cf.api.foo')+suffix,True),
+            (BASE.replace('https://api.foo','https://cf.api.foo')+suffix,False),
+        ])
     try:
-        with urlopen(req,timeout=180) as response:return json.load(response) if method!='DELETE' else {}
+        last_net_err=None
+        for idx,(url,no_proxy) in enumerate(attempts):
+            req=Request(url,payload,headers,method=method)
+            try:
+                resp_cm=direct_opener.open(req,timeout=180) if no_proxy else urlopen(req,timeout=180,context=ctx)
+                with resp_cm as response:return json.load(response) if method!='DELETE' else {}
+            except HTTPError:
+                raise
+            except (URLError,OSError) as net_err:
+                last_net_err=net_err
+                if idx<len(attempts)-1:time.sleep(1.5)
+        raise last_net_err
     except HTTPError as error:
         try:raw_err=error.read(16000).decode('utf-8','replace').strip()
         except OSError:raw_err=''
@@ -433,8 +503,18 @@ def continue_30s(batch,seg1_clip,secret,on_status=None,target_total=30):
             +('\n【用户创意方向】'+idea if idea else '')
             +('\n【纯画面无音频】画面自然真实、有人情味，动作干净利落（剪刀一剪即断不反复剪、产品不变形不穿模）；全片完全静音，不要任何口播、人声、音乐或字幕。' if silent else '\n【干净利落 + 自然人情味 + 快节奏轻快BGM】画面保持真实居家生活人情味与放松真人手部动作，产品不变形不穿模，剪刀一剪即断干脆利落；延续同一位自然亲切、带真实情绪的普通话女声（严禁机械感），搭配 120–128 BPM 轻快无歌词 BGM，画面无任何字幕或水印。')
         )
+        import product_strict_rules
         chosen=(job.get('豆包模型') or '').strip() or MODEL
-        body={'model':chosen,'prompt':_fit_prompt(cont_prompt),'duration_seconds':seg_sec,'resolution':_default_resolution(chosen),'aspect_ratio':'9:16','media_inputs':media_inputs}
+        seg_rules=product_strict_rules.video_positive_rules(job.get('产品',''))
+        res_name=_default_resolution(chosen)
+        if _active_video_base()==EVA_BASE:
+            body={'model':chosen,'prompt':_fit_prompt(cont_prompt+'\n'+seg_rules,6500),'seconds':seg_sec,'resolution':res_name,'aspect_ratio':'9:16'}
+            ref_imgs=[m['url'] for m in media_inputs if m.get('kind')=='image' and m.get('url')]
+            ref_auds=[m['url'] for m in media_inputs if m.get('kind')=='audio' and m.get('url')]
+            if ref_imgs:body['reference_images']=ref_imgs
+            if ref_auds:body['reference_audios']=ref_auds
+        else:
+            body={'model':chosen,'prompt':_fit_prompt(cont_prompt+'\n'+seg_rules,6500),'duration_seconds':seg_sec,'duration':seg_sec,'resolution':res_name,'aspect_ratio':'9:16','media_inputs':media_inputs}
         resp=request(secret,'POST',body=body)
         data=resp.get('data') if isinstance(resp.get('data'),dict) else {}
         task_n=resp.get('id') or resp.get('task_id') or data.get('id') or data.get('task_id')

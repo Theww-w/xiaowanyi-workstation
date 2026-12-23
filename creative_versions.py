@@ -51,8 +51,10 @@ def update_queue(root,identity,**fields):
     with (root/'创作队列.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         path=root/'创作队列.json';state=read(path,{})
+        if identity not in state and not fields.get('批次'):
+            return
         row=state.setdefault(identity,{})
-        if fields.get('状态') in ('DeepSeek策划','上传并提交中','已提交'):
+        if fields.get('状态') in ('AI策划中','DeepSeek策划','上传并提交中','已提交'):
             row.pop('完成时间',None)
             row.pop('错误',None)
         row.update(fields);save(path,state)
@@ -100,7 +102,7 @@ def duration_setting(config):
 def create(home,reference,images,brief,parent=None,feedback='',unlock=False,preserve_brief=False,user_idea=''):
     home=Path(home).resolve();root,config=project(home)
     requested=duration_setting(config)
-    provider=config.get('视频生成渠道','RunningHub')
+    provider='豆包API'
     random_duration=bool(config.get('H3随机时长',config.get('随机20到30秒'))) and provider=='RunningHub'
     model_duration=provider=='RunningHub'
     if model_duration:requested=None
@@ -140,6 +142,12 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False,pres
         if reference:
             doubao_rows=[x for x in doubao_rows if x.get('角色') in ('产品','Logo')] or doubao_rows[:1]
             for i,row in enumerate(doubao_rows,1):row['图片编号']=i
+        if len(doubao_rows)<=1 and len(config.get('创作参考图片',[]))>1:
+            existing={str(Path(x['文件']).resolve()) for x in doubao_rows if Path(x.get('文件','')).is_file()}
+            for extra_p in config.get('创作参考图片',[]):
+                if Path(extra_p).is_file() and str(Path(extra_p).resolve()) not in existing:
+                    doubao_rows.append({'图片编号':len(doubao_rows)+1,'角色':'细节','名称':Path(extra_p).stem,'文件':extra_p})
+                    existing.add(str(Path(extra_p).resolve()))
         images=[x['文件'] for x in doubao_rows]
     selected=None
     h3_image_map=[]
@@ -169,9 +177,10 @@ def create(home,reference,images,brief,parent=None,feedback='',unlock=False,pres
     if not 1<=len(images)<=9 or any(not p.is_file() for p in images):raise ValueError('请选择1–9张产品/食材参考图，第一张必须是产品身份图。')
     with (root/'创作版本.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        index=read(root/'创作版本索引.json',[])
-        # Seed the version history with already finished direct image tests for this product.
-        if not index:
+        index_file=root/'创作版本索引.json'
+        index=read(index_file,[])
+        # Seed the version history only on first initialization (not after an explicit reset to []).
+        if not index_file.exists():
             for old in sorted((home/'固定基线').glob('*/记录.json'),key=lambda p:p.stat().st_mtime):
                 if read(old,{}).get('产品')==config.get('产品') and video(old.parent):index.append(str(old.parent.resolve()))
         baseline=str(Path(parent).resolve()) if parent and video(parent) else next((p for p in reversed(index) if video(p)),None)
@@ -363,7 +372,8 @@ def validate_plan(plan,previous=None,requested=None):
 
 def plan_version(batch):
     batch=Path(batch);job=read(batch/'创作任务.json');guide=(batch/'固定产品动作基线.txt').read_text('utf-8');folder=batch/'H3参考包';folder.mkdir(exist_ok=True)
-    if not job.get('优化反馈') and not job.get('参考视频'):
+    # Always use Gemini/GPT/Claude via ai_client.py with each product's own 120-set prompt pool.
+    if False and not job.get('优化反馈') and not job.get('参考视频'):
         from local_presets import build_plan
         plan=build_plan(batch,job)
         save(batch/'创作策划.json',plan)
@@ -976,7 +986,7 @@ def run(batch):
                 from seedance_longform import run as run_longform
                 run_longform(batch,key('Doubao'),state,cancel)
                 return
-            state('读取固定提示词' if job.get('固定提示词直出') else 'DeepSeek策划',DeepSeek状态='DeepSeek API生成提示词' if job.get('视频生成渠道','RunningHub')=='RunningHub' else 'DeepSeek生成提示词',开始时间=read(root/'创作队列.json',{}).get(identity,{}).get('开始时间',time.time()))
+            state('读取固定提示词' if job.get('固定提示词直出') else 'AI策划中',DeepSeek状态='AI生成提示词',开始时间=read(root/'创作队列.json',{}).get(identity,{}).get('开始时间',time.time()))
             plan=read(batch/'创作策划.json')
             if not plan:
                 pinned=job.get('固定优胜版')

@@ -62,9 +62,10 @@ def inspect(batch,key):
     local=s.read(batch/'runninghub.local.json')
     from prompt_review import submitted_prompt
     content.append({'type':'text','text':'本轮提交提示词：'+submitted_prompt(batch)})
+    import product_strict_rules
     body={'model':os.environ.get('DEEPSEEK_VISION_MODEL','deepseek-flash'),'thinking':{'type':'disabled'},
           'max_tokens':6000,'response_format':{'type':'json_object'},
-          'messages':[{'role':'system','content':'比较原片和生成片的时间标记连续采样序列，检查产品变形、手指异常、食材提前掉落、未接触就剪断、重复剪、场景偏差和画面字幕。画面动作、产品形态和场景优先。其次报告Logo明显漂移、悬浮、位置错误或严重字形变化；轻微模糊不单独作为重做原因。建议只修具体食材与动作，不重写场景、镜头时间或口播。输入是采样图，不是完整视频或音频，不能宣称听过声音、确认口播正确或保证所有帧无问题。只报告有画面证据的具体问题，不确定标记低置信度。返回JSON，summary字符串，issues数组，每项包含start/end（生成片秒数）、problem、evidence、suggestion、confidence（high/medium/low）。末尾limitations数组列出抽样和未听音限制。没有明显问题则issues为空，不编造缺陷。'},
+          'messages':[{'role':'system','content':'比较原片和生成片的时间标记连续采样序列，检查产品变形、折边位置、锅沿承托、手指异常、食材提前掉落、未接触就剪断、重复剪、场景偏差、画面字幕和音频异常。\n'+product_strict_rules.AUDIT_FOCUS+'\n返回JSON，summary字符串，issues数组，每项包含start/end（生成片秒数）、problem、evidence、suggestion、confidence（high/medium/low）。末尾limitations数组列出抽样和未听音限制。没有明显问题则issues为空，不编造缺陷。'},
                       {'role':'user','content':content}]}
     import ai_client
     try:

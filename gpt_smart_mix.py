@@ -111,12 +111,12 @@ def open_smart_mix(parent, home):
     opts.pack(fill='x', pady=8)
 
     use_gpt = tk.BooleanVar(value=True)
-    add_ai_mark = tk.BooleanVar(value=True)
+    speed_12 = tk.BooleanVar(value=True)
     out_dir_var = tk.StringVar(value=default_dir)
     name_var = tk.StringVar(value='GPT智能混剪成片')
 
     ttk.Checkbutton(opts, text='调用 GPT 独立分析画面与口播并智能编排顺序（不受文案模型设置影响）', variable=use_gpt).pack(anchor='w')
-    ttk.Checkbutton(opts, text='右下角全程添加「此视频由AI生成」标识', variable=add_ai_mark).pack(anchor='w', pady=(2, 6))
+    ttk.Checkbutton(opts, text='启用 1.2 倍速加速（禁止自动加字幕，保持口播顺序不重叠）', variable=speed_12).pack(anchor='w', pady=(2, 6))
 
     dir_row = ttk.Frame(opts)
     dir_row.pack(fill='x', pady=4)
@@ -179,8 +179,8 @@ def open_smart_mix(parent, home):
         status_var.set('正在合成成片…')
         win.update_idletasks()
         cmd = ['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', str(concat_txt)]
-        if add_ai_mark.get():
-            cmd += ['-vf', "drawtext=text='此视频由AI生成':x=w-tw-20:y=h-th-20:fontsize=20:fontcolor=white@0.85:box=1:boxcolor=black@0.35"]
+        if speed_12.get():
+            cmd += ['-filter:v', 'setpts=PTS/1.2', '-filter:a', 'atempo=1.2']
         cmd += ['-c:v', 'libx264', '-preset', 'fast', '-c:a', 'aac', str(out_path)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         concat_txt.unlink(missing_ok=True)

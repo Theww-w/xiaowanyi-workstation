@@ -1,16 +1,21 @@
-"""Unified OpenAI-compatible relay client for Gemini, GPT, and Claude."""
+"""Unified OpenAI-compatible relay client for Gemini, GPT, and Claude with 120-set non-repeating rotation and strict product rules."""
 import json
 import os
 import secrets
+import ssl
 import subprocess
+import time
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
+
+import product_strict_rules
 
 RELAY_URL = 'https://api.foo/v1/chat/completions'
+EVA_CHAT_URL = 'https://api.eveapis.com/v1/chat/completions'
 DEFAULT_MODELS = {
-    'Gemini': 'gemini-2.5-pro',
-    'GPT': 'gpt-4o',
-    'Claude': 'claude-sonnet-4-20250514',
+    'Gemini': 'gemini-4-hydrogen',
+    'GPT': 'gpt-6.3-astra',
+    'Claude': 'claude-sonnet-5-5',
 }
 
 
@@ -18,29 +23,28 @@ def _home_dir():
     return Path(__file__).resolve().parent
 
 
-def current_provider():
+def _active_config():
     cfg_path = _home_dir() / '自动工作.local.json'
     try:
-        cfg = json.loads(cfg_path.read_text())
-        p = str(cfg.get('文案AI') or 'Gemini').strip()
-        if p in DEFAULT_MODELS:
-            return p
+        return json.loads(cfg_path.read_text())
     except Exception:
-        pass
-    return 'Gemini'
+        return {}
+
+
+def current_provider():
+    p = str(_active_config().get('文案AI') or 'Gemini').strip()
+    return p if p in DEFAULT_MODELS else 'Gemini'
 
 
 def current_model(provider=None):
     provider = provider or current_provider()
-    cfg_path = _home_dir() / '自动工作.local.json'
-    try:
-        cfg = json.loads(cfg_path.read_text())
-        custom = str(cfg.get('文案AI模型') or '').strip()
-        if custom:
-            return custom
-    except Exception:
-        pass
-    return DEFAULT_MODELS.get(provider, 'gemini-2.5-pro')
+    raw = str(_active_config().get('文案AI模型') or '').strip()
+    if not raw:
+        raw = DEFAULT_MODELS.get(provider, 'gemini-4-hydrogen')
+    raw = raw.split(' (', 1)[0].strip()
+    if ' ' in raw:
+        raw = raw.lower().replace(' ', '-')
+    return raw
 
 
 def get_api_key(provider=None):
@@ -59,7 +63,12 @@ def get_api_key(provider=None):
     raise RuntimeError(f'请先在设置中配置 {provider} 密钥。')
 
 
+def _rotation_state_path():
+    return _home_dir() / '随机提示词轮换状态.local.json'
+
+
 def sample_random_prompt(product_name):
+    """Draw 1 random prompt from the product's own 120-set pool without repeating until a full cycle completes."""
     if not product_name:
         return ''
     pool_file = _home_dir() / '随机提示词库' / f'{product_name}.json'
@@ -67,42 +76,43 @@ def sample_random_prompt(product_name):
         return ''
     try:
         items = json.loads(pool_file.read_text())
-        if isinstance(items, list) and items:
-            picked = secrets.choice(items)
-            return (
-                f"\n【内置随机灵感参考】\n"
-                f"人物：{picked.get('人物', '居家实用达人')}\n"
-                f"场景：{picked.get('场景', '家庭厨房')}\n"
-                f"前3秒钩子：{picked.get('前3秒钩子', '')}\n"
-                f"核心演示：{picked.get('核心演示', '')}\n"
-                f"参考口播：{picked.get('口播', '')}\n"
-            )
+        if not isinstance(items, list) or not items:
+            return ''
+        rot_path = _rotation_state_path()
+        rot = json.loads(rot_path.read_text()) if rot_path.is_file() else {}
+        used_ids = set(rot.get(product_name, []))
+        unused = [it for it in items if it.get('id') not in used_ids]
+        if not unused:
+            used_ids = set()
+            unused = list(items)
+        picked = secrets.choice(unused)
+        used_ids.add(picked.get('id'))
+        rot[product_name] = list(used_ids)
+        rot_path.write_text(json.dumps(rot, ensure_ascii=False, indent=2))
+        return (
+            f"\n【当前产品专属120套提示词库 · 第{picked.get('id')}套（严禁混入其他产品文案）】\n"
+            f"产品：{product_name}\n"
+            f"人物：{picked.get('人物', '自然普通话女声居家达人')}\n"
+            f"场景：{picked.get('场景', '家庭厨房')}\n"
+            f"前3秒钩子：{picked.get('前3秒钩子', '')}\n"
+            f"核心演示：{picked.get('核心演示', '')}\n"
+            f"灵感口播参考：{picked.get('口播', '')}\n"
+        )
     except Exception:
-        pass
-    return ''
+        return ''
 
 
 def _enrich_messages(messages):
-    cfg_path = _home_dir() / '自动工作.local.json'
-    video_model = ''
-    try:
-        cfg = json.loads(cfg_path.read_text())
-        video_model = str(cfg.get('豆包模型') or '').strip()
-    except Exception:
-        pass
-    joined = '\n'.join(str(m.get('content', '')) for m in messages)
-    pool_dir = _home_dir() / '随机提示词库'
+    cfg = _active_config()
+    video_model = str(cfg.get('豆包模型') or '').strip()
+    active_prod = str(cfg.get('产品型号') or cfg.get('产品') or '').strip()
     extra = ''
-    if pool_dir.is_dir():
-        for p in pool_dir.glob('*.json'):
-            if p.stem in joined:
-                extra += sample_random_prompt(p.stem)
-                break
+    if active_prod:
+        extra += sample_random_prompt(active_prod)
     if video_model:
         extra += f'\n【目标生视频模型】当前将由 `{video_model}` 生成视频，请结合该模型的特点输出最适配的专业分镜与口播提示词。\n'
-    extra += '\n【强制创作规则】1. 必须更换全新的口播文案与拍摄场景，不得照搬模板或重复上一版的口播与场景；2. 严格遵守音画同步：每句口播必须在当前镜头时间窗内自然读完，画面展示什么就说什么，不抢读、不跨镜补读、不叠音、无字幕；3. 必须符合视频叙事逻辑（痛点引入→产品展示→功能演示→结果收尾），每个镜头之间必须加入自然流畅的转场（如推拉摇移、叠化、遮挡转场或动作顺接转场），确保节奏连贯；4. 每个产品必须严格保持原图外观、比例与结构不变，绝不能变形或穿模；如蒸盘、桌板等需卡边/挂锅的产品，必须严丝合缝贴合锅沿或台面边缘，不能留缝隙、不能悬空。\n'
-    if not extra:
-        return messages
+    extra += '\n' + product_strict_rules.rules_for_product(active_prod) + '\n'
+    extra += '【参考图引用】编写分镜时请在对应镜头中明确标注参考图编号（<Picture 1>、<Picture 2>等），严禁将图片文件名、场景名称或编号读入口播。\n'
     enriched = [dict(m) for m in messages]
     if enriched and enriched[0].get('role') == 'system':
         enriched[0]['content'] = str(enriched[0].get('content', '')) + '\n' + extra
@@ -122,11 +132,30 @@ def chat_completion(messages, temperature=0.7, max_tokens=None, timeout=120):
     }
     if max_tokens is not None:
         body['max_tokens'] = max_tokens
-    req = Request(
-        RELAY_URL,
-        json.dumps(body).encode('utf-8'),
-        {'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json'},
-    )
-    with urlopen(req, timeout=timeout) as resp:
-        data = json.load(resp)
+    payload = json.dumps(body).encode('utf-8')
+    headers = {'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json'}
+
+    ctx = ssl.create_default_context()
+    ctx.options |= getattr(ssl, 'OP_IGNORE_UNEXPECTED_EOF', 0)
+    direct_opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ctx))
+    attempts = [
+        (RELAY_URL, False),
+        (RELAY_URL, True),
+        (RELAY_URL.replace('https://api.foo', 'https://cf.api.foo'), True),
+    ]
+    last_err = None
+    data = None
+    for idx, (url, no_proxy) in enumerate(attempts):
+        try:
+            req = Request(url, payload, headers)
+            cm = direct_opener.open(req, timeout=timeout) if no_proxy else urlopen(req, timeout=timeout, context=ctx)
+            with cm as resp:
+                data = json.load(resp)
+            break
+        except Exception as err:
+            last_err = err
+            if idx < len(attempts) - 1:
+                time.sleep(1.5)
+    if data is None:
+        raise last_err
     return data['choices'][0]['message']['content']

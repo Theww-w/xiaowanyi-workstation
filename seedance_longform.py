@@ -201,7 +201,7 @@ def run(batch,secret,state,cancel):
             base_guide=(batch/'固定产品动作基线.txt').read_text()
             if 'Physical action rules:' in base_guide:
                 text+='\n产品动作约束：\n'+base_guide.split('Physical action rules:',1)[1].split('overall_soundscape:',1)[0]
-            text+='\n这是整片第'+str(i+1)+'/'+str(len(master['segments']))+'段，只按本段分镜和口播生成，不另加开场或收尾。产品身份以图片1及原产品定义为准（全程绝不改变产品外观、颜色、结构或孔位；若为蒸盘，后续所有镜头必须与图片1、图片2及第1段完全一致，严禁中途变形或换成其他锅具/蒸盘）：\n'+(batch/'固定产品动作基线.txt').read_text().split('summary:',1)[0]
+            text+='\n这是整片第'+str(i+1)+'/'+str(len(master['segments']))+'段，只按本段分镜和口播生成，不另加开场或收尾。产品身份以图片1及原产品定义为准（全程绝不改变产品外观、颜色、结构或孔位；若为蒸盘，后续所有镜头必须与' + ('图片1、图片2' if len(job['图片']) >= 2 else '图片1') + '及第1段完全一致，严禁中途变形或换成其他锅具/蒸盘）：\n'+(batch/'固定产品动作基线.txt').read_text().split('summary:',1)[0]
             imgs=list(job['图片'])
             if clips and len(imgs)<9:
                 tail=seed.extract_tail_frame(clips[-1],child/'前段尾帧.jpg');imgs.append(str(tail))

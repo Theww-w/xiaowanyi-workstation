@@ -920,18 +920,19 @@ def gui():
             for ident,row in items.items():
                 if row.get('状态') not in ('已下载','已取消','处理失败','云端失败','云端已完成，后续已取消','云端任务不存在，后续已取消'):
                     progress.append(str(row.get('源文件',ident)).split(' · ')[0]+' · '+row.get('状态','')+' · '+str(row.get('DeepSeek状态','')))
-                if row.get('错误') or row.get('DeepSeek错误'):
-                    folder=Path(row.get('批次',''))
+                if (row.get('错误') or row.get('DeepSeek错误')) and row.get('批次'):
+                    folder=Path(row['批次'])
                     if folder.is_dir():
                         message='任务：'+ident+'\n状态：'+row.get('状态','')+'\n错误：'+str(row.get('错误') or row.get('DeepSeek错误'))+'\n批次：'+str(folder)+'\n说明：本报告不含API密钥。未确认提交结果时不要重复提交。'
                         (folder/'错误报告.txt').write_text(message,encoding='utf-8')
             live_progress.set('   |   '.join(progress) if progress else '暂无运行中任务 · 成片下载完成即停止计时')
             current=set()
             for identity,item in items.items():
+                if not isinstance(item,dict) or not item.get('批次'):
+                    continue
                 current.add(identity)
                 folder=Path(item['批次'])
-                if item.get('批次'):
-                    queue_paths[identity]=folder
+                queue_paths[identity]=folder
                 metadata=folder/'记录.json'
                 data=read(metadata) if metadata.is_file() else {}
                 source=item.get('源文件') or data.get('来源及许可',folder.name)
@@ -1395,7 +1396,7 @@ def gui():
         from task_cleanup import ACTIVE,request as request_delete
         from creative_versions import can_remove_cancelled_seed
         removable={key for key in selected if key in creative_state and can_remove_cancelled_seed(Path(creative_state[key]['批次']))}
-        if any(key not in removable and (state[key]['状态'] in ACTIVE|{'等待创作','DeepSeek策划','上传并提交中','比较上一版','AI检查成片'} or state[key].get('DeepSeek状态')=='请求已发起') for key in selected):
+        if any(key not in removable and (state[key]['状态'] in ACTIVE|{'等待创作','AI策划中','DeepSeek策划','上传并提交中','比较上一版','AI检查成片'} or state[key].get('DeepSeek状态')=='请求已发起') for key in selected):
             return mb.showinfo('删除任务','请先取消运行中的任务，等待取消确认后再删除。',parent=win)
         if not mb.askyesno('删除任务及文件','将清理选中任务的原片副本、参考图、提示词、生成片和对比报告，并移除任务记录。外部原始文件和费用记录保留。Seed任务仅移除本地记录，不保证云端已停止，云端仍可能计费；任务ID将归档供核对。确认删除？',parent=win):
             return
@@ -2177,9 +2178,9 @@ def gui():
     label(channel_bar,'生成方式',13,ink,True).pack(side='left',padx=(0,12))
     def current_channel():
         c=read(HOME/'自动工作.local.json')
-        return '豆包客户端' if c.get('工作方式')=='账号' else 'api.foo 多模型' if c.get('视频生成渠道')=='豆包API' else 'api.foo 多模型'
+        return 'EVA API (eveapis.com)' if ('EVA' in str(c.get('中转站点','')) or 'eveapis' in str(c.get('中转站点',''))) else 'api.foo 多模型'
     channel_choice=tk.StringVar(value=current_channel())
-    channel_box=ttk.Combobox(channel_bar,textvariable=channel_choice,values=['api.foo 多模型','api.foo 多模型'],state='readonly',width=20)
+    channel_box=ttk.Combobox(channel_bar,textvariable=channel_choice,values=['api.foo 多模型','EVA API (eveapis.com)'],state='readonly',width=22)
     channel_box.pack(side='left')
     _cur_seed_sec=read(HOME/'自动工作.local.json',{}).get('豆包指定秒数')
     seed_sec_var=tk.StringVar(value=(f'{_cur_seed_sec}秒' if isinstance(_cur_seed_sec,int) and _cur_seed_sec>0 else '随机15-30秒'))
@@ -2190,16 +2191,16 @@ def gui():
         c=read(HOME/'自动工作.local.json');v=seed_sec_var.get()
         c['豆包指定秒数']=None if v=='随机15-30秒' else int(v.replace('秒',''))
         save(HOME/'自动工作.local.json',c)
-        status.config(text='已切换 Seed 时长：'+v)
+        status.config(text='已切换生成时长：'+v)
     seed_sec_box.bind('<<ComboboxSelected>>',change_seed_sec)
     channel_hint=label(channel_bar,'',12,muted);channel_hint.pack(side='left',padx=14)
     def change_channel(event=None):
         c=read(HOME/'自动工作.local.json');choice=channel_choice.get()
-        c['工作方式']='账号' if choice=='豆包客户端' else 'API'
-        if choice=='豆包客户端':c['账号入口']='豆包客户端'
-        else:c['视频生成渠道']='RunningHub' if choice=='api.foo 多模型' else '豆包API'
+        c['工作方式']='API'
+        c['视频生成渠道']='豆包API'
+        c['中转站点']='EVA API (eveapis.com)' if 'EVA' in choice else 'api.foo'
         save(HOME/'自动工作.local.json',c)
-        channel_hint.config(text='客户端自选模型和时长，自动上传图文并发送' if choice=='豆包客户端' else str(read(HOME/'自动工作.local.json').get('豆包指定秒数',14))+'秒总成片 · api.foo 多模型' if choice=='api.foo 多模型' else '使用H3时长设置 · RunningHub生成')
+        channel_hint.config(text=str(c.get('豆包指定秒数',15))+'秒总成片 · '+choice)
         status.config(text='已切换生成方式：'+choice+'；运行中任务不变。')
     channel_box.bind('<<ComboboxSelected>>',change_channel)
     channel_hint.config(text='当前：'+channel_choice.get())
@@ -2265,6 +2266,10 @@ def gui():
         from waiting_game import open_game
         open_game(win)
     button(product_row,'等候小游戏',waiting_game,'Soft').pack(side='left',padx=6)
+    def open_neon_game():
+        import webbrowser
+        webbrowser.open((HOME/'NIGHTSHIFT 霓虹湾.html').as_uri())
+    button(product_row,'霓虹湾小游戏',open_neon_game,'Soft').pack(side='left',padx=6)
     def join_finished():
         selected=[queue_paths[k] for k in queue.selection() if k in queue_paths]
         clips=[]
@@ -2292,6 +2297,10 @@ def gui():
         import gpt_smart_mix
         gpt_smart_mix.open_smart_mix(win,HOME)
     mix_button=button(product_row,'GPT智能混剪',open_gpt_mix,'Soft')
+    def open_auto_pilot_ui():
+        import auto_pilot
+        auto_pilot.open_auto_pilot(win,HOME,lambda:button_start.invoke() if 'button_start' in locals() else None)
+    auto_button=button(product_row,'全自动轮换',open_auto_pilot_ui,'Soft')
     join_button.pack(side='left',padx=(0,12),before=product_row.winfo_children()[0])
 
     def save_typed_profile():
@@ -2566,6 +2575,30 @@ def gui():
         open_window(win,HOME,batch)
     button(queue_footer,'api.foo任务状态',doubao_api_status,'Soft').pack(side='left',padx=8)
     button(queue_footer,'删除任务及文件',delete_selected_task,'Plain').pack(side='left',padx=(8,0))
+    def force_delete_selected_task():
+        selected=queue.selection()
+        if not selected:return mb.showwarning('未选中任务','请先在任务列表中选中要强制删除的任务。',parent=win)
+        if not mb.askyesno('强制删除','将直接删除选中任务的本地目录与队列记录（包括卡在提交待核对的任务），确认强制删除？',parent=win):return
+        import shutil
+        cfg=read(HOME/'自动工作.local.json') if (HOME/'自动工作.local.json').is_file() else {}
+        root=Path(cfg.get('素材目录','')) if cfg.get('素材目录') else None
+        for qname in ('创作队列.json','自动队列.json'):
+            if root and (root/qname).is_file():
+                qd=read(root/qname)
+                changed=False
+                for tid in selected:
+                    if tid in qd:
+                        b=qd[tid].get('批次','')
+                        if b and Path(b).is_dir():shutil.rmtree(b,ignore_errors=True)
+                        qd.pop(tid,None);changed=True
+                if changed:(root/qname).write_text(json.dumps(qd,ensure_ascii=False,indent=2))
+        for tid in selected:
+            bp=queue_paths.pop(tid,None)
+            if bp and Path(bp).is_dir():shutil.rmtree(bp,ignore_errors=True)
+            try:queue.delete(tid)
+            except Exception:pass
+        status.config(text='已强制删除选中任务。')
+    button(queue_footer,'强制删除',force_delete_selected_task,'Plain').pack(side='left',padx=(8,0))
     def export_videos_to_folder():
         from delivery import export_all_to_folder,settings as delivery_settings
         initial=delivery_settings(HOME).get('统一保存目录') or str(Path.home()/'Desktop')
@@ -2599,6 +2632,85 @@ def gui():
             except Exception as error:win.after(0,done,None,str(error))
         threading.Thread(target=work,daemon=True).start()
     button(queue_footer,'归档并清理完成任务',retain_and_clear_completed,'Plain').pack(side='left',padx=(8,0))
+    def reset_all_products_to_v001():
+        if not mb.askyesno(
+            '一键清理全部任务并重置回 V001',
+            '将执行以下操作：\n'
+            '1. 清空【所有产品】的任务进度列表\n'
+            '2. 清理本地缓存批次目录（创作版本/），保留费用归档\n'
+            '3. 每个产品的下一次生成编号全部回到 V001\n\n'
+            '✅ 完整保留：产品方案、参考图、提示词库、API密钥、已导出到桌面/成片目录的视频。\n'
+            '⚠️ 如有正在后台生成的本地进程会一并停止。\n\n'
+            '确认立即清理并全部重置回 V001？',
+            parent=win,
+        ):
+            return
+        import fcntl, shutil
+        try:
+            subprocess.run(['pkill', '-f', r'creative_versions\.py'], check=False)
+        except Exception:
+            pass
+        roots = set()
+        auto_dir = HOME / '自动投放'
+        if auto_dir.is_dir():
+            for sub in auto_dir.iterdir():
+                if sub.is_dir():
+                    roots.add(sub)
+        cfg = read(HOME / '自动工作.local.json') if (HOME / '自动工作.local.json').is_file() else {}
+        if cfg.get('素材目录') and Path(cfg['素材目录']).is_dir():
+            roots.add(Path(cfg['素材目录']))
+        cleared_profiles = 0
+        for r in roots:
+            try:
+                with (r / '创作队列.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    (r / '创作队列.json').write_text('{}', encoding='utf-8')
+                    if (r / '自动队列.json').exists():
+                        (r / '自动队列.json').write_text('{}', encoding='utf-8')
+                with (r / '创作版本.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    (r / '创作版本索引.json').write_text('[]', encoding='utf-8')
+                for subname in ('取消请求', '重新生成请求'):
+                    subp = r / subname
+                    if subp.is_dir():
+                        shutil.rmtree(subp, ignore_errors=True)
+                cleared_profiles += 1
+            except Exception:
+                pass
+        cleared_batches = 0
+        versions_root = HOME / '创作版本'
+        if versions_root.is_dir():
+            for prod_dir in versions_root.iterdir():
+                if not prod_dir.is_dir():
+                    continue
+                for batch_dir in list(prod_dir.iterdir()):
+                    if not batch_dir.is_dir():
+                        continue
+                    try:
+                        archive = HOME / '费用归档' / ('creative_' + batch_dir.name)
+                        for fname in ('费用', 'RunningHub任务.json', '云端状态.json'):
+                            src = batch_dir / fname
+                            if src.exists():
+                                archive.mkdir(parents=True, exist_ok=True)
+                                if src.is_dir():
+                                    shutil.copytree(src, archive / fname, dirs_exist_ok=True)
+                                else:
+                                    shutil.copy2(src, archive / fname)
+                    except Exception:
+                        pass
+                    shutil.rmtree(batch_dir, ignore_errors=True)
+                    cleared_batches += 1
+        queue_paths.clear()
+        for tid in list(queue.get_children()):
+            try:
+                queue.delete(tid)
+            except Exception:
+                pass
+        refresh_queue()
+        msg = f'已清理全部 {cleared_profiles} 个产品方案、{cleared_batches} 个本地批次，所有产品任务编号已重置回 V001。'
+        status.config(text=msg)
+        mb.showinfo('一键清理完成', msg, parent=win)
+    button(controls,'一键清理·回V001',reset_all_products_to_v001,'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消选中',lambda:cancel_jobs(False),'Soft').pack(side='left',padx=(0,8))
     button(controls,'取消全部',lambda:cancel_jobs(True),'Soft').pack(side='left',padx=(0,8))
     auto_button=button(controls,'自动工作',automatic_work,'Go')
@@ -2625,8 +2737,8 @@ def gui():
         try:
             if child.cget('text')=='一键创作 1 版':child.config(text='开始制作视频')
         except tk.TclError:pass
-    keep_buttons(controls,{'取消选中','优化提示词·生成下一版'})
-    keep_buttons(product_row,{'产品分类','产品型号','视频类型','切换方案','一键衔接成片','GPT智能混剪','等候小游戏'})
+    keep_buttons(controls,{'取消选中','优化提示词·生成下一版','一键清理·回V001'})
+    keep_buttons(product_row,{'产品分类','产品型号','视频类型','切换方案','一键衔接成片','GPT智能混剪','全自动轮换','等候小游戏','霓虹湾小游戏'})
     # Combobox text is empty: the beginner filter must not hide these inputs.
     for widget in list(product_row.winfo_children()):widget.pack_forget()
     product_labels=[w for w in product_row.winfo_children() if isinstance(w,tk.Label) and w.cget('text') in {'产品分类','产品型号','视频类型'}]
@@ -2638,14 +2750,14 @@ def gui():
     for widget in product_row.winfo_children():
         try:title=widget.cget('text')
         except tk.TclError:continue
-        if title in {'切换方案','一键衔接成片','GPT智能混剪','等候小游戏'}:
+        if title in {'切换方案','一键衔接成片','GPT智能混剪','全自动轮换','等候小游戏','霓虹湾小游戏'}:
             widget.grid(row=1,column=action_column,columnspan=2,sticky='w',pady=(4,8));action_column+=2
     def choose_product(event=None):
         refresh_profiles(event)
         switch_profile()
     for selector in selectors:selector.bind('<<ComboboxSelected>>',choose_product)
 
-    allowed={'api.foo任务状态','预览成片','导出视频到文件夹','AI看成片·优化建议','查看AI检查意见','识别成片音频','查看错误报告','续查创作任务','核对原视频字幕','补失败段·长片','删除任务及文件'}
+    allowed={'api.foo任务状态','预览成片','导出视频到文件夹','AI看成片·优化建议','查看AI检查意见','识别成片音频','查看错误报告','续查创作任务','核对原视频字幕','补失败段·长片','删除任务及文件','强制删除'}
     footer_children=[]
     for widget in list(queue_footer.winfo_children()):
         widget.pack_forget()

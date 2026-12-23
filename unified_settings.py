@@ -43,7 +43,11 @@ def open_settings(parent,home,on_saved,on_client,run_after=False):
         if result.returncode:return mb.showerror('保存失败','请检查本机钥匙串。',parent=dialog)
         os.environ[service.upper()+'_API_KEY']=secret
         notice.config(text=service+' 密钥已保存到本机。')
-    for title,service in [('api.foo 密钥','Doubao'),('Gemini 密钥','Gemini'),('GPT 密钥','GPT'),('Claude 密钥','Claude')]:ttk.Button(keyrow,text=title,command=lambda s=service:key(s)).pack(side='left',padx=(0,8))
+    relay_site=tk.StringVar(value=config.get('中转站点','api.foo'))
+    srow=tk.Frame(api_tab,bg=bg);srow.pack(fill='x',pady=(2,6))
+    tk.Label(srow,text='API 中转站点',bg=bg,fg=muted).pack(side='left',padx=(0,12))
+    for site in ('api.foo','EVA API (eveapis.com)'):ttk.Radiobutton(srow,text=site,variable=relay_site,value=site).pack(side='left',padx=(0,18))
+    for title,service in [('api.foo 密钥','Doubao'),('EVA 密钥','EVA'),('Gemini 密钥','Gemini'),('GPT 密钥','GPT'),('Claude 密钥','Claude')]:ttk.Button(keyrow,text=title,command=lambda s=service:key(s)).pack(side='left',padx=(0,8))
     MODEL_OPTIONS=[
         'seedance2.0-mini (15s: ¥1.20 | 30s: ¥2.40 / 480p)',
         'MiniMax-H3 (15s: ¥1.35 | 30s: ¥2.70 / 768p)',
@@ -65,17 +69,28 @@ def open_settings(parent,home,on_saved,on_client,run_after=False):
         'seedance2.5 (15s: ¥7.50 | 30s: ¥15.00 / 480p)',
         'kling-3.0 (15s: ¥10.20 | 30s: ¥20.40 / 720p)',
         'kling-4.0 (15s: ¥11.25 | 30s: ¥22.50 / 720p)',
+        'seedance-2.5-yl (XQAPI 专属)',
     ]
-    def _model_id(val):return val.split(' (',1)[0].strip()
+    EVA_MODELS=read(home/'eva_models_cache.json') or ['seedance-2.0-mini-480p  |  按条 ¥0.50/条','h3-30s-portrait  |  按条 ¥0.30/条']
+    def _model_id(val):
+        if '  |  ' in val:return val.split('  |  ',1)[0].strip()
+        return val.split(' (',1)[0].strip()
+    def _all_video_opts():return EVA_MODELS if 'EVA' in relay_site.get() else MODEL_OPTIONS
     def _model_label(mid):
         mid=(mid or 'seedance2.0-mini').strip()
-        for opt in MODEL_OPTIONS:
+        for opt in (MODEL_OPTIONS+EVA_MODELS):
             if _model_id(opt)==mid:return opt
         return mid
     cloud=read(config.get('云端配置',''));workflow=tk.StringVar(value=cloud.get('workflowId',''));model=tk.StringVar(value=_model_label(config.get('豆包模型','seedance2.0-mini')))
     apifields=tk.Frame(api_tab,bg=bg);apifields.pack(fill='x',pady=6)
-    tk.Label(apifields,text='api.foo 视频模型（默认480p / 15s价）',bg=bg,fg=muted).grid(row=1,column=0,sticky='w',padx=(0,10),pady=4)
-    ttk.Combobox(apifields,textvariable=model,values=MODEL_OPTIONS,state='readonly').grid(row=1,column=1,sticky='ew',pady=4)
+    tk.Label(apifields,text='视频模型（已标单条/15s价格，可手输）',bg=bg,fg=muted).grid(row=1,column=0,sticky='w',padx=(0,10),pady=4)
+    model_combo=ttk.Combobox(apifields,textvariable=model,values=_all_video_opts())
+    model_combo.grid(row=1,column=1,sticky='ew',pady=4)
+    def _on_site_change(*_):
+        opts=_all_video_opts()
+        model_combo.configure(values=opts)
+        if _model_id(model.get()) not in [_model_id(o) for o in opts]:model.set(opts[0])
+    relay_site.trace_add('write',_on_site_change)
     text_ai=tk.StringVar(value=config.get('文案AI','Gemini'))
     tk.Label(apifields,text='文案策划 AI（Gemini / GPT / Claude）',bg=bg,fg=muted).grid(row=2,column=0,sticky='w',padx=(0,10),pady=4)
     ttk.Combobox(apifields,textvariable=text_ai,values=['Gemini','GPT','Claude'],state='readonly').grid(row=2,column=1,sticky='ew',pady=4)
@@ -228,7 +243,7 @@ def open_settings(parent,home,on_saved,on_client,run_after=False):
             if reference.get() and not Path(reference.get()).is_file():raise ValueError('对标视频不存在。')
             destination=output.get().strip()
             if destination:Path(destination).expanduser().mkdir(parents=True,exist_ok=True)
-            current=read(home/'自动工作.local.json');current.update({'复刻帧上传方式':frame_mode.get(),'生成模型最多参考图':int(image_cap.get())});current.update({'H3指定秒数':None if h3policy.get()=='DeepSeek API随机20–30秒' else h,'H3时长策略':h3policy.get(),'H3随机时长':False,'豆包指定秒数':d,'同时任务数':n,'豆包账号模型':account_model.get(),'豆包模型':_model_id(model.get()),'文案AI':text_ai.get(),'文案AI模型':_model_id(text_ai_model.get()),'账号入口':account.get(),'工作方式':'API','视频生成渠道':api.get(),'创作参考视频':reference.get(),'创作指定秒数':None if h3policy.get()=='DeepSeek API随机20–30秒' else h,'随机20到30秒':False,'无音频模式':not has_audio.get(),'启用随机参考音频':ref_audio_on.get(),'参考音频目录':str(audio_lib_dir(home,current))})
+            current=read(home/'自动工作.local.json');current.update({'复刻帧上传方式':frame_mode.get(),'生成模型最多参考图':int(image_cap.get())});current.update({'H3指定秒数':None if h3policy.get()=='DeepSeek API随机20–30秒' else h,'H3时长策略':h3policy.get(),'H3随机时长':False,'豆包指定秒数':d,'同时任务数':n,'豆包账号模型':account_model.get(),'豆包模型':_model_id(model.get()),'中转站点':relay_site.get(),'文案AI':text_ai.get(),'文案AI模型':_model_id(text_ai_model.get()),'账号入口':account.get(),'工作方式':'API','视频生成渠道':api.get(),'创作参考视频':reference.get(),'创作指定秒数':None if h3policy.get()=='DeepSeek API随机20–30秒' else h,'随机20到30秒':False,'无音频模式':not has_audio.get(),'启用随机参考音频':ref_audio_on.get(),'参考音频目录':str(audio_lib_dir(home,current))})
             if 'H3' in changed:
                 rows=groups['H3'];current['创作参考图片']=[x['文件'] for x in rows]
                 if current.get('九图模式'):
